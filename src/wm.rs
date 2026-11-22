@@ -349,9 +349,7 @@ impl State {
 
     /// Zone utile de l'écran d'une vue (sans panneaux ni marges)
     pub fn view_zone(&self, i: usize) -> Rectangle<i32, Logical> {
-        let frame = self.frame_rect(i);
-        let center = frame.loc.to_f64() + frame.size.to_f64().to_point().downscale(2.0);
-        self.output_at(center)
+        self.view_output(i)
             .map(|o| self.usable_area(&o))
             .unwrap_or_default()
     }
@@ -618,8 +616,7 @@ impl State {
     /// cadre. Une vue déjà en plein écran y est seulement déplacée
     pub fn fullscreen(&mut self, i: usize, output: Option<Output>) {
         let frame = self.frame_rect(i);
-        let center = frame.loc.to_f64() + frame.size.to_f64().to_point().downscale(2.0);
-        let Some(output) = output.or_else(|| self.output_at(center)) else {
+        let Some(output) = output.or_else(|| self.view_output(i)) else {
             return;
         };
         let rect = self.output_geometry(&output);
