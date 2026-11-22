@@ -337,6 +337,14 @@ impl State {
             (None, Some(parent)) => self.center_on(i, parent),
             (None, None) => self.place_new(i),
         }
+        // Géométrie imposée demandée avant l'affichage (Firefox rouvert
+        // agrandi): calculée sans position, donc refaite dans la zone utile
+        // de l'écran où la vue vient d'être placée
+        let tiling = self.views[i].tiling.clone();
+        if !matches!(tiling, Tiling::None | Tiling::Fullscreen) {
+            self.reapply_tiling(i, tiling);
+            self.views[i].geom_anim = None;
+        }
         if self.views[i].x11().is_some() {
             self.configure(i, None);
         }
@@ -352,8 +360,13 @@ impl State {
         self.apply_rules(i);
     }
 
-    /// Écran d'une vue: celui du centre de son cadre, sinon le premier
+    /// Écran d'une vue: celui du centre de son cadre, sinon le premier.
+    /// Une vue pas encore affichée n'a pas de position: c'est l'écran sous
+    /// le pointeur, où elle sera placée (`place_new`)
     pub fn view_output(&self, i: usize) -> Option<Output> {
+        if !self.views[i].mapped {
+            return self.output_at(self.pointer);
+        }
         let frame = self.frame_rect(i);
         let center = frame.loc.to_f64() + frame.size.to_f64().to_point().downscale(2.0);
         self.output_at(center)
