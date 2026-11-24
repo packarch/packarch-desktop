@@ -652,6 +652,12 @@ impl XdgShellHandler for State {
         }
     }
 
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        if let Some(i) = self.view_of(&surface) {
+            self.adopt(i);
+        }
+    }
+
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
         self.unconstrain_popup(&surface);
         let _ = self.popups.track_popup(PopupKind::Xdg(surface));

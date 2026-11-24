@@ -479,6 +479,20 @@ impl XwmHandler for State {
         self.forget_x11(&window);
     }
 
+    /// WM_TRANSIENT_FOR posé sur une fenêtre déjà affichée
+    fn property_notify(
+        &mut self,
+        _xwm: XwmId,
+        window: X11Surface,
+        property: smithay::xwayland::xwm::WmWindowProperty,
+    ) {
+        if property == smithay::xwayland::xwm::WmWindowProperty::TransientFor
+            && let Some(i) = self.views.iter().position(|v| v.x11() == Some(&window))
+        {
+            self.adopt(i);
+        }
+    }
+
     /// Une vue gérée garde sa position; sa taille suit la demande si elle
     /// est libre. Une fenêtre pas encore affichée est configurée comme
     /// demandé

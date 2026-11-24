@@ -6,6 +6,7 @@
 
 pub mod foreign_toplevel;
 pub mod gamma;
+pub mod gtk_shell;
 pub mod image_capture;
 pub mod outputs;
 pub mod screencopy;
@@ -127,6 +128,7 @@ impl Protocols {
     ) -> Protocols {
         virtual_pointer::init(dh);
         gamma::init(dh);
+        gtk_shell::init(dh);
         Protocols {
             session_lock: SessionLockManagerState::new::<State, _>(dh, trusted),
             idle_notifier: IdleNotifierState::new(dh, handle.clone()),

@@ -331,6 +331,39 @@ pub fn target_desktop(
     }
 }
 
+/// Une vue et ses dialogues (enfants, petits-enfants…), chaque parent avant
+/// ses enfants, les vues de même rang dans leur ordre d'empilement.
+/// `parents[j]` est l'indice du parent de la vue `j`.
+fn family(parents: &[Option<usize>], root: usize) -> Vec<usize> {
+    let mut order = vec![root];
+    let mut n = 0;
+    while n < order.len() {
+        let p = order[n];
+        for (j, parent) in parents.iter().enumerate() {
+            if *parent == Some(p) && !order.contains(&j) {
+                order.push(j);
+            }
+        }
+        n += 1;
+    }
+    order
+}
+
+/// Fenêtre dont la vue `i` est le dialogue, en remontant de parent en
+/// parent (elle-même si elle n'en a pas)
+fn root(parents: &[Option<usize>], i: usize) -> usize {
+    let mut seen = vec![i];
+    let mut root = i;
+    while let Some(p) = parents[root] {
+        if seen.contains(&p) {
+            break;
+        }
+        seen.push(p);
+        root = p;
+    }
+    root
+}
+
 impl State {
     pub fn window_index(&self, window: &Window) -> Option<usize> {
         self.views.iter().position(|v| v.window == *window)
@@ -363,30 +396,122 @@ impl State {
             .collect()
     }
 
-    /// Met une vue au premier plan de sa couche
+    /// Parent de chaque vue (`parent_view`), par indice
+    fn parents(&self) -> Vec<Option<usize>> {
+        (0..self.views.len()).map(|i| self.parent_view(i)).collect()
+    }
+
+    /// Déplace un groupe de vues, dans l'ordre donné, tout devant (`top`)
+    /// ou tout derrière; rend l'indice de la première du groupe
+    fn regroup(&mut self, group: &[usize], top: bool) -> usize {
+        let mut slots: Vec<_> = std::mem::take(&mut self.views).into_iter().map(Some).collect();
+        let moved: Vec<_> = group.iter().filter_map(|&j| slots[j].take()).collect();
+        let first = if top { slots.len() - moved.len() } else { 0 };
+        let rest = slots.into_iter().flatten();
+        self.views = if top {
+            rest.chain(moved).collect()
+        } else {
+            moved.into_iter().chain(rest).collect()
+        };
+        first
+    }
+
+    /// Met une vue au premier plan de sa couche, ses dialogues au-dessus
+    /// d'elle (§ 8.1)
     pub fn raise(&mut self, i: usize) -> usize {
-        let view = self.views.remove(i);
-        self.views.push(view);
-        let i = self.views.len() - 1;
-        self.raise_x11(i);
+        let group = family(&self.parents(), i);
+        let i = self.regroup(&group, true);
+        for j in i..self.views.len() {
+            self.raise_x11(j);
+        }
         i
     }
 
+    /// Met une vue à l'arrière-plan de sa couche, avec la fenêtre dont elle
+    /// est le dialogue et les autres dialogues de celle-ci: un dialogue ne
+    /// passe pas sous son parent
     pub fn lower(&mut self, i: usize) -> usize {
-        let view = self.views.remove(i);
-        self.views.insert(0, view);
-        0
+        let group = self.whole_family(i);
+        self.regroup(&group, false);
+        group.iter().position(|&j| j == i).unwrap_or(0)
+    }
+
+    /// Toute la famille d'une vue: la fenêtre dont elle dépend, et tous
+    /// les dialogues de celle-ci, parents avant enfants
+    pub fn whole_family(&self, i: usize) -> Vec<usize> {
+        let parents = self.parents();
+        family(&parents, root(&parents, i))
+    }
+
+    /// Fenêtre dont une vue est le dialogue (elle-même si elle n'en a pas):
+    /// c'est elle que montrent la barre des tâches et Alt+Tab
+    pub fn root_view(&self, i: usize) -> usize {
+        root(&self.parents(), i)
+    }
+
+    /// Un dialogue reçoit ou change de parent alors qu'il est affiché
+    /// (xdg_toplevel.set_parent, WM_TRANSIENT_FOR): il rejoint son bureau
+    /// et passe devant lui
+    pub fn adopt(&mut self, i: usize) {
+        let Some(parent) = self.parent_view(i) else { return };
+        if !self.views[i].mapped || !self.views[parent].mapped {
+            return;
+        }
+        let group = family(&self.parents(), i);
+        if group.contains(&parent) {
+            return;
+        }
+        let (desktop, omnipresent) = (self.views[parent].desktop, self.views[parent].omnipresent);
+        for &j in &group {
+            self.views[j].desktop = desktop;
+            self.views[j].omnipresent = omnipresent;
+        }
+        if i > parent {
+            return;
+        }
+        // Le groupe est replacé juste devant le parent
+        let window = self.views[parent].window.clone();
+        let mut slots: Vec<_> = std::mem::take(&mut self.views).into_iter().map(Some).collect();
+        let moved: Vec<_> = group.iter().filter_map(|&j| slots[j].take()).collect();
+        self.views = slots.into_iter().flatten().collect();
+        let at = self.window_index(&window).map_or(self.views.len(), |p| p + 1);
+        self.views.splice(at..at, moved);
+        for j in at..self.views.len() {
+            self.raise_x11(j);
+        }
+    }
+
+    /// Dialogue modal affiché d'une vue (xdg-dialog, _NET_WM_STATE_MODAL),
+    /// le plus profond et le plus en avant: c'est lui qui attend une réponse
+    pub fn modal_child(&self, i: usize) -> Option<usize> {
+        let parents = self.parents();
+        let mut seen = vec![i];
+        let mut cur = i;
+        while let Some(j) = (0..self.views.len()).rev().find(|&j| {
+            parents[j] == Some(cur) && !seen.contains(&j) && self.views[j].mapped && self.views[j].modal()
+        }) {
+            seen.push(j);
+            cur = j;
+        }
+        (cur != i).then_some(cur)
     }
 
     /// Donne le clavier à une vue (et la met au premier plan si `raise`);
-    /// une vue réduite ou d'un autre bureau est d'abord rendue visible
+    /// une vue réduite ou d'un autre bureau est d'abord rendue visible.
+    /// Si elle attend la réponse d'un dialogue modal, c'est lui qui reçoit
+    /// le clavier. Rend l'indice de la vue demandée.
     pub fn focus_view(&mut self, i: usize, raise: bool) -> usize {
         self.show_desktop = false;
         let mut i = i;
+        // Une famille réduite revient entière (fenêtre et dialogues)
         if self.views[i].minimized {
-            self.views[i].minimized = false;
-            let to = self.minimize_point(i);
-            self.appear(i, crate::render::Appear::Restore(to));
+            for j in self.whole_family(i) {
+                if self.views[j].minimized {
+                    self.views[j].minimized = false;
+                    let to = self.minimize_point(j);
+                    self.appear(j, crate::render::Appear::Restore(to));
+                }
+            }
         }
         if !self.views[i].on_desktop(self.desktop) {
             let d = self.views[i].desktop;
@@ -394,6 +519,16 @@ impl State {
         }
         if raise {
             i = self.raise(i);
+        }
+        if let Some(modal) = self.modal_child(i) {
+            let window = self.views[i].window.clone();
+            // Il avait déjà le clavier: la fenêtre demandée est bloquée,
+            // le dialogue se signale
+            if self.focused_view() == Some(modal) {
+                self.appear(modal, crate::render::Appear::Attention);
+            }
+            self.focus_view(modal, raise);
+            return self.window_index(&window).unwrap_or(i);
         }
         let surface = self.views[i].surface().clone();
         self.set_keyboard_focus(Some(surface));
@@ -710,14 +845,24 @@ impl State {
         self.place(i, policy);
     }
 
+    /// Réduit une vue et toute sa famille: un dialogue ne reste pas seul à
+    /// l'écran, et sa fenêtre ne reste pas affichée et bloquée
     pub fn iconify(&mut self, i: usize) {
         if self.views[i].minimized {
             return;
         }
-        let to = self.minimize_point(i);
-        self.ghost_view(i, crate::render::GhostKind::Minimize(to));
-        self.views[i].minimized = true;
-        if self.focused_view() == Some(i) {
+        let focused = self.focused_view().map(|f| self.views[f].window.clone());
+        let mut lost = false;
+        for j in self.whole_family(i) {
+            if self.views[j].minimized || !self.views[j].mapped {
+                continue;
+            }
+            let to = self.minimize_point(j);
+            self.ghost_view(j, crate::render::GhostKind::Minimize(to));
+            self.views[j].minimized = true;
+            lost |= focused.as_ref() == Some(&self.views[j].window);
+        }
+        if lost {
             self.focus_top();
         }
     }
@@ -748,6 +893,10 @@ impl State {
                 .find(|&i| self.visible(&self.views[i]));
             match next {
                 Some(i) => {
+                    let i = self
+                        .modal_child(i)
+                        .filter(|&m| self.visible(&self.views[m]))
+                        .unwrap_or(i);
                     let s = self.views[i].surface().clone();
                     self.set_keyboard_focus(Some(s));
                 }
@@ -761,18 +910,17 @@ impl State {
     /// validé quand les modificateurs sont relâchés
     pub fn cycle_window(&mut self, forward: bool) {
         if self.cycle.is_none() {
-            let mut windows: Vec<Window> = self
+            // Un dialogue est représenté par sa fenêtre: la choisir remet
+            // ses dialogues devant elle, et le clavier au dialogue modal
+            let order: Vec<usize> = self
                 .mru
                 .iter()
-                .filter(|w| {
-                    self.window_index(w).is_some_and(|i| {
-                        let v = &self.views[i];
-                        v.mapped && !v.skip_switcher && v.on_desktop(self.desktop)
-                    })
-                })
-                .cloned()
+                .filter_map(|w| self.window_index(w))
+                .chain(0..self.views.len())
                 .collect();
-            for v in &self.views {
+            let mut windows: Vec<Window> = vec![];
+            for i in order {
+                let v = &self.views[self.root_view(i)];
                 if v.mapped && !v.skip_switcher && v.on_desktop(self.desktop) && !windows.contains(&v.window)
                 {
                     windows.push(v.window.clone());
@@ -1008,9 +1156,11 @@ impl State {
             }
             ToggleOmnipresent => {
                 let d = self.desktop;
-                let v = &mut self.views[i];
-                v.omnipresent = !v.omnipresent;
-                v.desktop = d;
+                let omnipresent = !self.views[i].omnipresent;
+                for j in self.whole_family(i) {
+                    self.views[j].omnipresent = omnipresent;
+                    self.views[j].desktop = d;
+                }
             }
             // Position fixe (règle fixedPosition): ni déplacement ni placement
             Move | MoveRelative { .. } | AutoPlace(_) if self.views[i].fixed_position => {}
@@ -1115,8 +1265,13 @@ impl State {
             SendToDesktop { to, follow, wrap } => {
                 let n = self.config.desktop_names.len();
                 let d = target_desktop(to, self.views[i].desktop, self.last_desktop, n, *wrap);
-                self.views[i].desktop = d;
-                self.views[i].omnipresent = false;
+                // Les dialogues suivent leur fenêtre
+                let window = self.views[i].window.clone();
+                for j in self.whole_family(i) {
+                    self.views[j].desktop = d;
+                    self.views[j].omnipresent = false;
+                }
+                let i = self.window_index(&window).unwrap_or(i);
                 if *follow {
                     self.switch_desktop(d);
                     self.focus_view(i, true);
@@ -1538,6 +1693,18 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn famille() {
+        // 0: fenêtre, 1: autre fenêtre, 2: dialogue de 0, 3: dialogue de 2,
+        // 4: dialogue de 0
+        let parents = [None, None, Some(0), Some(2), Some(0)];
+        assert_eq!(family(&parents, 0), vec![0, 2, 4, 3]);
+        assert_eq!(family(&parents, 2), vec![2, 3]);
+        assert_eq!(family(&parents, 1), vec![1]);
+        // Parenté en boucle (WM_TRANSIENT_FOR mal posé): chaque vue une fois
+        assert_eq!(family(&[Some(1), Some(0)], 0), vec![0, 1]);
+    }
 
     fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
         Rectangle::new((x, y).into(), (w, h).into())
