@@ -1,0 +1,25 @@
+# Dialogues GTK 3 (§ 8.1): dialogue modal annoncé par gtk_shell1, et parent
+# posé sur une fenêtre déjà affichée. Fenêtres GTK 3 (python-gobject).
+# Lancé par tests/capture.sh.
+wait 500
+spawn python3 ../../../tests/essai/dialogues-gtk3.py
+wait-views 3 10000
+wait 800
+# « tardif », affichée avant « parent3 », est passée devant lui en recevant
+# son parent, et a quitté les barres des tâches
+expect-above tardif parent3
+expect-listed tardif no
+expect-listed parent3 yes
+expect-listed dialogue3 no
+# Le dialogue modal garde le clavier: vérifié aussitôt, avant que GTK ne
+# réactive lui-même son dialogue (xdg-activation)
+expect-focus dialogue3
+activate parent3
+expect-focus dialogue3
+point parent3 top
+click left
+wait 300
+expect-focus dialogue3
+expect-above dialogue3 parent3
+expect-above tardif parent3
+quit

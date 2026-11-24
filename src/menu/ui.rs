@@ -844,7 +844,9 @@ impl State {
             entries.push(Entry::Separator(Some(name.clone())));
             let mut any = false;
             let ids: Vec<usize> = (0..self.views.len())
-                .filter(|&i| self.views[i].mapped && self.views[i].desktop == d)
+                .filter(|&i| {
+                    self.views[i].mapped && self.views[i].desktop == d && self.parent_view(i).is_none()
+                })
                 .collect();
             for i in ids {
                 let icon = self.apps.get(&self.views[i].app_id()).and_then(|a| a.icon);

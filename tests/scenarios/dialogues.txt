@@ -1,0 +1,50 @@
+# Dialogues (§ 8.1): un dialogue reste devant son parent, et un dialogue
+# modal (xdg-dialog) garde le clavier. Fenêtres GTK 4 (python-gobject).
+# Lancé par tests/capture.sh.
+wait 500
+spawn python3 -c 'import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk, GLib; Gtk.init(); p = Gtk.Window(title="parent"); p.set_default_size(600, 400); p.present(); d = Gtk.Window(title="dialogue", transient_for=p, modal=True); d.set_default_size(300, 150); GLib.timeout_add(800, lambda: d.present()); GLib.MainLoop().run()'
+wait-views 2 10000
+wait 800
+expect-focus dialogue
+expect-above dialogue parent
+# Clic sur le parent: il ne passe pas devant son dialogue, qui garde le
+# clavier
+point parent top
+click left
+wait 300
+expect-above dialogue parent
+expect-focus dialogue
+# Raise et Lower du parent (clavier sur le dialogue: l'action le vise, et
+# toute la famille descend ou monte ensemble)
+action <action name="Lower"/>
+wait 200
+expect-above dialogue parent
+action <action name="Raise"/>
+wait 200
+expect-above dialogue parent
+# Le dialogue n'a pas d'entrée dans les barres des tâches
+expect-listed parent yes
+expect-listed dialogue no
+# Réduire le dialogue réduit toute la famille; activer la fenêtre la ramène
+# entière, le clavier au dialogue
+action <action name="Iconify"/>
+wait 400
+expect-visible parent no
+expect-visible dialogue no
+activate parent
+wait 400
+expect-visible parent yes
+expect-visible dialogue yes
+expect-above dialogue parent
+expect-focus dialogue
+# Envoyée sur un autre bureau, la famille part entière
+action <action name="SendToDesktop" to="2" follow="no"/>
+wait 300
+expect-visible parent no
+expect-visible dialogue no
+action <action name="GoToDesktop" to="2"/>
+wait 600
+expect-visible parent yes
+expect-visible dialogue yes
+expect-focus dialogue
+quit

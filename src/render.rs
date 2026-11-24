@@ -363,6 +363,8 @@ pub enum Appear {
     Open,
     /// Depuis ce point (restauration d'une vue réduite)
     Restore(Point<i32, Logical>),
+    /// Sursaut d'un dialogue modal dont la fenêtre, bloquée, est demandée
+    Attention,
 }
 
 /// Transformation d'une image animée
@@ -398,6 +400,11 @@ fn appear_look(kind: Appear, frame: Rectangle<i32, Logical>, p: f64) -> Look {
             offset: Point::from((0.0, 0.0)),
         },
         Appear::Restore(from) => minimize_look(frame, from, 1.0 - p),
+        Appear::Attention => Look {
+            alpha: 1.0,
+            scale: 1.0 + 0.04 * (std::f64::consts::PI * p.min(1.0)).sin(),
+            offset: Point::from((0.0, 0.0)),
+        },
     }
 }
 
@@ -818,7 +825,7 @@ fn scene_elements(state: &mut State, renderer: &mut GlesRenderer, output: &Outpu
                 v.mapped && !v.minimized && v.on_desktop(from) && !v.on_desktop(state.desktop)
             })
             .collect();
-        old.sort_by_key(|&i| state.views[i].stack);
+        old.sort_by_key(|&i| state.stack_of(i));
         for &i in old.iter().rev() {
             elements.extend(animated_view(
                 state,
@@ -1529,8 +1536,12 @@ impl State {
     /// Une vue apparaît (`Open`) ou est restaurée (`Restore`)
     pub fn appear(&mut self, i: usize, kind: Appear) {
         let now = self.now();
+        // Le sursaut ne coupe pas une apparition en cours
+        if kind == Appear::Attention && self.views[i].appear.is_some_and(|(a, _)| !a.done(now)) {
+            return;
+        }
         let anim_kind = match kind {
-            Appear::Open => crate::anim::Kind::WindowOpen,
+            Appear::Open | Appear::Attention => crate::anim::Kind::WindowOpen,
             Appear::Restore(_) => crate::anim::Kind::Minimize,
         };
         let Some(mut anim) = self.config.animations.start(anim_kind, now) else {

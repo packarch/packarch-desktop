@@ -270,6 +270,15 @@ impl View {
         }
     }
 
+    /// Dialogue modal: xdg-dialog, gtk_shell1 (GTK 3), ou
+    /// _NET_WM_STATE_MODAL (que Smithay nomme `is_popup`)
+    pub fn modal(&self) -> bool {
+        match self.x11() {
+            Some(x) => x.is_popup(),
+            None => self.toplevel_data(|d| d.modal) || crate::protocols::gtk_shell::is_modal(self.surface()),
+        }
+    }
+
     /// Identifiant: app_id Wayland, ou classe X11 (§ 8.5)
     pub fn app_id(&self) -> String {
         match self.x11() {

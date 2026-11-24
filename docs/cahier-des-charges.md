@@ -442,7 +442,14 @@ priorité 3, § 15).
   d'un autre client marque la vue « urgente » sans voler le focus, sauf jeton
   valide d'une action récente de l'utilisateur.
 - Fenêtres de dialogue (parent défini) : au-dessus de leur parent, centrées
-  dessus, sur le même bureau.
+  dessus, sur le même bureau (décision 39). Elles montent et descendent
+  avec lui (`Raise`, `Lower`, focus), sont réduites, restaurées et
+  changées de bureau avec lui, et ne sont jamais dans une couche plus
+  basse que la sienne. Seule la fenêtre parente a une entrée dans les
+  barres des tâches, la liste Alt+Tab et le menu des fenêtres. Un dialogue
+  modal (xdg-dialog, gtk_shell1 pour GTK 3, `_NET_WM_STATE_MODAL`) reçoit
+  le clavier à la place de son parent tant qu'il est ouvert ; demander le
+  parent bloqué fait sursauter le dialogue.
 
 ### 8.2 Placement
 
@@ -543,6 +550,7 @@ priorité 3, § 15).
 | single-pixel-buffer, alpha-modifier, content-type | Clients récents |
 | security-context | Flatpak |
 | xdg-dialog, xdg-toplevel-icon | Dialogues modaux, icônes de fenêtre |
+| gtk_shell1 (version 1) | Dialogues modaux de GTK 3 ; les autres demandes sont sans effet |
 | tearing-control | Jeux (si `adaptiveSync`) |
 | linux-drm-syncobj (synchronisation explicite) | Jeux Vulkan, Firefox, XWayland : indispensable avec le pilote NVIDIA |
 
@@ -1070,5 +1078,19 @@ Décidé le 17 novembre 2026 :
     reviennent à leur taille. L'échelle se fait autour du centre de
     l'écran de chaque vue ; les vues de tous les bureaux, les barres et le
     fond ne bougent pas.
+39. Dialogues : une fenêtre et ses dialogues (parent xdg,
+    `WM_TRANSIENT_FOR`) forment une famille, empilée, réduite, restaurée
+    et changée de bureau ensemble ; un parent posé après l'affichage est
+    pris en compte aussitôt. Les dialogues n'ont pas d'entrée dans les
+    barres des tâches (wlr-foreign-toplevel), la liste Alt+Tab ni le menu
+    des fenêtres, mais restent dans ext-foreign-toplevel-list pour la
+    capture et le partage d'une fenêtre. Le clavier va au dialogue modal ;
+    un dialogue non modal laisse le clavier à son parent. GTK 3 n'annonce
+    un dialogue modal que par `gtk_surface1.set_modal` : gtk_shell1 est
+    proposé en version 1 seulement, décrit dans
+    `src/protocols/gtk-shell.xml` (écrit pour packarch, le fichier de GTK
+    étant sous LGPL) ; les versions suivantes confieraient au compositeur
+    les gestes de la barre de titre des fenêtres GTK. Scénarios
+    `dialogues` et `dialogues-gtk3`.
 
 Aucune question ouverte pour l'instant.

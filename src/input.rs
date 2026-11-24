@@ -544,7 +544,7 @@ impl State {
             && self.press.is_none()
             && self.menu.is_none()
             && let Under::View(i, ..) | Under::Frame(i, _) = under
-            && self.focused_view() != Some(i)
+            && self.focused_view() != Some(self.modal_child(i).unwrap_or(i))
         {
             let raise = self.config.raise_on_focus;
             self.focus_view(i, raise);

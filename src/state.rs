@@ -531,12 +531,26 @@ impl State {
         view.mapped && !view.minimized && !self.show_desktop && view.on_desktop(self.desktop)
     }
 
+    /// Couche d'empilement effective: un dialogue n'est jamais dans une
+    /// couche plus basse que son parent (parent « toujours au-dessus »)
+    pub fn stack_of(&self, i: usize) -> crate::view::Stack {
+        let mut stack = self.views[i].stack;
+        let mut cur = i;
+        // Borne: une parenté en boucle (WM_TRANSIENT_FOR mal posé)
+        for _ in 0..self.views.len() {
+            let Some(p) = self.parent_view(cur) else { break };
+            stack = stack.max(self.views[p].stack);
+            cur = p;
+        }
+        stack
+    }
+
     /// Indices des vues affichées, de l'arrière vers l'avant
     pub fn stacking(&self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.views.len())
             .filter(|&i| self.visible(&self.views[i]))
             .collect();
-        order.sort_by_key(|&i| self.views[i].stack);
+        order.sort_by_key(|&i| self.stack_of(i));
         order
     }
 

@@ -30,6 +30,9 @@ struct Info {
     /// États wlr: maximisée 0, réduite 1, active 2, plein écran 3
     states: Vec<u32>,
     output: Option<Output>,
+    /// Dialogue: absent des barres des tâches (sa fenêtre le représente),
+    /// mais dans ext-foreign-toplevel-list pour la capture et le partage
+    dialog: bool,
 }
 
 struct Entry {
@@ -56,6 +59,11 @@ impl WlrToplevels {
             .map(|e| e.id)
     }
 
+    /// La vue a une entrée dans les barres des tâches (pas un dialogue)
+    pub fn lists(&self, id: u64) -> bool {
+        self.entries.iter().any(|e| e.id == id && !e.info.dialog)
+    }
+
     pub fn new(dh: &DisplayHandle) -> WlrToplevels {
         dh.create_global::<State, ZwlrForeignToplevelManagerV1, _>(VERSION, ());
         WlrToplevels {
@@ -77,6 +85,9 @@ fn create_handle(
     id: u64,
     info: &Info,
 ) -> Option<ZwlrForeignToplevelHandleV1> {
+    if info.dialog {
+        return None;
+    }
     let client = manager.client()?;
     let handle = client
         .create_resource::<ZwlrForeignToplevelHandleV1, u64, State>(dh, manager.version(), id)
@@ -117,6 +128,7 @@ impl State {
             app_id: v.app_id(),
             states,
             output: self.output_at(center),
+            dialog: self.parent_view(i).is_some(),
         }
     }
 
@@ -158,6 +170,17 @@ impl State {
                         continue;
                     }
                     e.handles.retain(|h| h.is_alive());
+                    // Parent posé ou retiré: la poignée disparaît ou revient
+                    if e.info.dialog != info.dialog {
+                        for h in e.handles.drain(..) {
+                            h.closed();
+                        }
+                        e.handles = t
+                            .managers
+                            .iter()
+                            .filter_map(|m| create_handle(&dh, m, id, &info))
+                            .collect();
+                    }
                     for h in &e.handles {
                         if e.info.title != info.title {
                             h.title(info.title.clone());

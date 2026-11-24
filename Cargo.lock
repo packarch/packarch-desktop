@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "packarch-desktop"
-version = "1.4.15"
+version = "1.4.16"
 dependencies = [
  "anyhow",
  "calloop 0.14.5",
@@ -1463,6 +1463,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "wayland-scanner",
  "wayland-server",
  "x11rb",
  "xcursor",

@@ -23,6 +23,7 @@
 //!                        droit), left, right, top, bottom (milieu d'un bord)
 //! expect-desktop 2       vérifie le bureau affiché (numéro à partir de 1)
 //! expect-focus un        vérifie la vue qui a le clavier
+//! expect-above un deux   vérifie que « un » est empilée devant « deux »
 //! expect un 10 38 640 724  vérifie le cadre d'une vue (x y largeur hauteur)
 //! move-by 50 -20         déplace le pointeur
 //! mark un                retient le cadre de la vue « un »
@@ -31,6 +32,8 @@
 //! expect-shaded un yes   vérifie l'enroulement (yes/no)
 //! expect-visible un no   vérifie l'affichage (réduite, autre bureau…)
 //! expect-decorated un yes vérifie le cadre du compositeur
+//! expect-listed un no    vérifie l'entrée dans les barres des tâches
+//! activate un            active la vue, comme le clic de cette entrée
 //! expect-primary un yes  vérifie que la surface a un écran principal (elle
 //!                        reçoit un rappel de trame à chaque rendu de cet
 //!                        écran ; sinon un par seconde) ; no : aucun ;
@@ -97,6 +100,8 @@ pub enum Step {
     Point(String, String),
     ExpectDesktop(usize),
     ExpectFocus(String),
+    /// La première vue est empilée devant la seconde
+    ExpectAbove(String, String),
     Expect(String, [i32; 4]),
     MoveBy(f64, f64),
     Mark(String),
@@ -105,6 +110,10 @@ pub enum Step {
     ExpectShaded(String, bool),
     ExpectVisible(String, bool),
     ExpectDecorated(String, bool),
+    /// La vue a une entrée dans les barres des tâches
+    ExpectListed(String, bool),
+    /// Active une vue, comme le clic de son entrée dans une barre des tâches
+    Activate(String),
     ExpectPrimary(String, Primary),
     OutputScale(String, f64),
     ExpectScale(String, f64),
@@ -193,7 +202,8 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                     };
                     Step::ExpectPrimary(title.trim().to_string(), want)
                 }
-                "expect-moved" | "expect-grown" | "expect-shaded" | "expect-visible" | "expect-decorated" => {
+                "expect-moved" | "expect-grown" | "expect-shaded" | "expect-visible" | "expect-decorated"
+                | "expect-listed" => {
                     let v: Vec<&str> = rest.split_whitespace().collect();
                     let n = v.len();
                     if cmd == "expect-moved" || cmd == "expect-grown" {
@@ -217,6 +227,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                         match cmd {
                             "expect-shaded" => Step::ExpectShaded(t, b),
                             "expect-decorated" => Step::ExpectDecorated(t, b),
+                            "expect-listed" => Step::ExpectListed(t, b),
                             _ => Step::ExpectVisible(t, b),
                         }
                     }
@@ -236,6 +247,11 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 }
                 "expect-desktop" => Step::ExpectDesktop(num(args.next())? as usize),
                 "expect-focus" => Step::ExpectFocus(rest.to_string()),
+                "activate" => Step::Activate(rest.to_string()),
+                "expect-above" => match (args.next(), args.next()) {
+                    (Some(a), Some(b)) => Step::ExpectAbove(a.to_string(), b.to_string()),
+                    _ => return Err("expect-above TITRE TITRE".into()),
+                },
                 "expect" => {
                     let v: Vec<&str> = rest.split_whitespace().collect();
                     if v.len() < 5 {
@@ -484,21 +500,28 @@ pub fn run(handle: &LoopHandle<'static, State>, steps: Vec<Step>, min_tolerance:
                 }
                 Step::ExpectShaded(title, b)
                 | Step::ExpectVisible(title, b)
-                | Step::ExpectDecorated(title, b) => {
-                    match state.views.iter().position(|v| v.title() == title) {
-                        Some(i) => {
-                            let (got, what) = match step {
-                                Step::ExpectShaded(..) => (state.views[i].shaded, "enroulée"),
-                                Step::ExpectDecorated(..) => (state.views[i].decorated, "avec cadre"),
-                                _ => (state.visible(&state.views[i]), "affichée"),
-                            };
-                            if got != b {
-                                fail(state, format!("« {title} » {what}: {got} au lieu de {b}"));
+                | Step::ExpectDecorated(title, b)
+                | Step::ExpectListed(title, b) => match state.views.iter().position(|v| v.title() == title) {
+                    Some(i) => {
+                        let (got, what) = match step {
+                            Step::ExpectShaded(..) => (state.views[i].shaded, "enroulée"),
+                            Step::ExpectDecorated(..) => (state.views[i].decorated, "avec cadre"),
+                            Step::ExpectListed(..) => {
+                                state.refresh_toplevels();
+                                let id = state.views[i].id;
+                                (
+                                    state.protocols.wlr_toplevels.lists(id),
+                                    "dans les barres des tâches",
+                                )
                             }
+                            _ => (state.visible(&state.views[i]), "affichée"),
+                        };
+                        if got != b {
+                            fail(state, format!("« {title} » {what}: {got} au lieu de {b}"));
                         }
-                        None => fail(state, format!("pas de vue « {title} »")),
                     }
-                }
+                    None => fail(state, format!("pas de vue « {title} »")),
+                },
                 Step::ExpectPrimary(title, want) => {
                     let surface = state
                         .views
@@ -569,6 +592,27 @@ pub fn run(handle: &LoopHandle<'static, State>, steps: Vec<Step>, min_tolerance:
                         .unwrap_or_default();
                     if got != title {
                         fail(state, format!("focus sur « {got} » au lieu de « {title} »"));
+                    }
+                }
+                Step::Activate(title) => match state.views.iter().position(|v| v.title() == title) {
+                    Some(i) => {
+                        state.focus_view(i, true);
+                    }
+                    None => fail(state, format!("pas de vue « {title} »")),
+                },
+                Step::ExpectAbove(above, below) => {
+                    let order: Vec<String> = state
+                        .stacking()
+                        .into_iter()
+                        .map(|i| state.views[i].title())
+                        .collect();
+                    let at = |t: &String| order.iter().position(|x| x == t);
+                    match (at(&above), at(&below)) {
+                        (Some(a), Some(b)) if a > b => {}
+                        _ => fail(
+                            state,
+                            format!("« {above} » n'est pas devant « {below} »: {order:?}"),
+                        ),
                     }
                 }
                 Step::Expect(title, [x, y, w, h]) => {
