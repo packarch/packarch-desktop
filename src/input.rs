@@ -1174,6 +1174,9 @@ impl PointerGrab<State> for MoveGrab {
         let delta = event.location - self.start.location;
         let layout = data.layout(&data.views[i]);
         let mut frame = data.frame_rect(i);
+        // Place avant ce mouvement: la résistance ne retient qu'un bord qui
+        // se fait franchir, pas une vue qui s'en éloigne
+        let cur = frame.loc;
         frame.loc = (self.initial_loc.to_f64() + delta).to_i32_round() - layout.client.loc;
         let zone = data.view_zone(i);
         let others: Vec<_> = data
@@ -1185,6 +1188,7 @@ impl PointerGrab<State> for MoveGrab {
         let c = &data.config;
         let loc = resist(
             frame,
+            cur,
             zone,
             c.screen_edge_strength,
             &others,
