@@ -1186,7 +1186,7 @@ impl PointerGrab<State> for MoveGrab {
             .map(|j| data.frame_rect(j))
             .collect();
         let c = &data.config;
-        let loc = resist(
+        let mut loc = resist(
             frame,
             cur,
             zone,
@@ -1194,6 +1194,12 @@ impl PointerGrab<State> for MoveGrab {
             &others,
             c.window_edge_strength,
         );
+        // Quelle que soit la résistance, la barre de titre ne passe ni sous
+        // un panneau (waybar est devant les fenêtres) ni hors de l'écran:
+        // elle ne serait plus attrapable
+        let right = (loc.x + frame.size.w - 1).max(loc.x);
+        let x = (event.location.x.round() as i32).clamp(loc.x, right);
+        loc.y = data.title_reachable_y(i, loc.y, x);
         data.views[i].loc = loc + layout.client.loc;
         // Collage: aperçu quand le pointeur approche d'un bord
         let zone_here = data

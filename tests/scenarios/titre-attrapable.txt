@@ -1,0 +1,41 @@
+# Barre de titre toujours attrapable (§ 8.6): une vue glissée ou poussée
+# vers le haut s'arrête sous waybar, quelle que soit la résistance des bords
+# (désactivée par tests/capture.sh). Barre du thème en haut de l'écran,
+# client d'essai du dépôt. Lancé par tests/capture.sh.
+wait 1000
+spawn ../../debug/examples/client-essai --title un --size 500x340 --color 3a6ea5
+wait-views 1 8000
+wait 800
+action <action name="MoveTo" x="300" y="238"/>
+wait 300
+# MoveRelative loin vers le haut: arrêtée en haut de la zone utile, là où
+# MoveToEdge la mettrait
+action <action name="MoveRelative" x="0" y="-1000"/>
+mark un
+action <action name="MoveToEdge" direction="up" snapWindows="no"/>
+wait 300
+expect-moved un 0 0
+# Vers le bas: libre
+action <action name="MoveRelative" x="0" y="100"/>
+expect-moved un 0 100
+# Super + glisser depuis le milieu de la fenêtre, 250 px vers le haut (le
+# pointeur reste loin du bord, pas de collage): s'arrête sous la barre
+point un client
+mark un
+keydown 125
+press left
+move-by 0 -250
+release left
+keyup 125
+wait 200
+expect-moved un 0 -100
+capture 10-sous-la-barre.png
+# Glisser la barre de titre vers le bas: libre
+point un title
+mark un
+press left
+move-by 0 60
+release left
+wait 200
+expect-moved un 0 60
+quit

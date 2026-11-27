@@ -225,6 +225,48 @@ pub fn resist(
     loc
 }
 
+/// Haut du cadre d'une vue libre tel que sa barre de titre reste
+/// attrapable: ni sous un panneau (bande entre le bord d'un écran et sa zone
+/// utile, où waybar passe devant les fenêtres), ni hors de tout écran. `y`
+/// est le haut voulu, `title_h` la hauteur de la barre de titre, `x` une
+/// abscisse du cadre (le pointeur pendant un glissement); `screens` donne
+/// pour chaque écran sa géométrie et sa zone utile. Un écran au-dessus ou
+/// en dessous reste accessible: le titre saute par-dessus les panneaux
+pub fn title_stop(
+    y: i32,
+    title_h: i32,
+    x: i32,
+    screens: &[(Rectangle<i32, Logical>, Rectangle<i32, Logical>)],
+) -> i32 {
+    type Screen = (Rectangle<i32, Logical>, Rectangle<i32, Logical>);
+    let facing = |(s, _): &&Screen| x >= s.loc.x && x < s.loc.x + s.size.w;
+    let bottom = |r: &Rectangle<i32, Logical>| r.loc.y + r.size.h;
+    // Le haut du cadre est sur un écran: dans sa zone utile
+    if let Some((_, zone)) = screens
+        .iter()
+        .filter(facing)
+        .find(|(s, _)| y >= s.loc.y && y < bottom(s))
+    {
+        return y.min(bottom(zone) - title_h).max(zone.loc.y);
+    }
+    // Au-dessus de tout écran: sous le haut de la zone du plus proche
+    if let Some((_, zone)) = screens
+        .iter()
+        .filter(facing)
+        .filter(|(s, _)| s.loc.y > y)
+        .min_by_key(|(s, _)| s.loc.y)
+    {
+        return zone.loc.y;
+    }
+    // En dessous de tout écran: le titre au bas de la zone du plus proche
+    screens
+        .iter()
+        .filter(facing)
+        .filter(|(s, _)| bottom(s) <= y)
+        .max_by_key(|(s, _)| bottom(s))
+        .map_or(y, |(_, zone)| (bottom(zone) - title_h).max(zone.loc.y))
+}
+
 /// Arrêt d'un bord du cadre `f` poussé dans une direction: bord de la zone,
 /// ou bord d'une autre vue en face (recouvrement sur l'autre axe) rencontré
 /// avant
@@ -708,6 +750,19 @@ impl State {
         self.start_geom_anim(i, from);
     }
 
+    /// Haut du cadre de la vue `i` pour un haut voulu `y`, barre de titre
+    /// gardée attrapable (`title_stop`); `x`: abscisse du pointeur, ou du
+    /// milieu du cadre
+    pub fn title_reachable_y(&self, i: usize, y: i32, x: i32) -> i32 {
+        let title_h = self.layout(&self.views[i]).client.loc.y.max(1);
+        let screens: Vec<_> = self
+            .outputs
+            .iter()
+            .map(|o| (self.output_geometry(o), self.usable_area(o)))
+            .collect();
+        title_stop(y, title_h, x, &screens)
+    }
+
     /// Place d'une vue libre de géométrie `saved` (client) telle que sa
     /// barre de titre reste attrapable: sous le haut de la zone utile (sous
     /// la barre), au-dessus de son bas, et visible sur 50 px au moins en
@@ -1182,6 +1237,10 @@ impl State {
             MoveRelative { x, y } => {
                 if self.views[i].tiling == Tiling::None {
                     self.views[i].loc += Point::from((*x, *y));
+                    // La barre de titre ne passe pas sous un panneau
+                    let f = self.frame_rect(i);
+                    let top = self.title_reachable_y(i, f.loc.y, f.loc.x + f.size.w / 2);
+                    self.views[i].loc.y += top - f.loc.y;
                 }
             }
             ResizeRelative {
@@ -1876,6 +1935,43 @@ mod tests {
             resist(rect(210, 400, 300, 100), at(195, 400), zone, 20, &[other], 20),
             at(210, 400)
         );
+    }
+
+    #[test]
+    fn titre_attrapable() {
+        // Un écran, waybar de 40 px en haut
+        let one = [(rect(0, 0, 1920, 1080), rect(0, 40, 1920, 1040))];
+        // Dans la zone utile: libre
+        assert_eq!(title_stop(300, 30, 500, &one), 300);
+        // Sous la barre, ou au-dessus de l'écran: ramené sous la barre
+        assert_eq!(title_stop(12, 30, 500, &one), 40);
+        assert_eq!(title_stop(-400, 30, 500, &one), 40);
+        // Titre sorti par le bas: gardé entier dans la zone
+        assert_eq!(title_stop(1075, 30, 500, &one), 1050);
+        assert_eq!(title_stop(1500, 30, 500, &one), 1050);
+        // Barre en bas
+        let low = [(rect(0, 0, 1920, 1080), rect(0, 0, 1920, 1040))];
+        assert_eq!(title_stop(1030, 30, 500, &low), 1010);
+        assert_eq!(title_stop(0, 30, 500, &low), 0);
+        // Deux écrans l'un sur l'autre, une barre en haut de chacun: le
+        // titre saute par-dessus la barre de celui du bas
+        let two = [
+            (rect(0, -1080, 1920, 1080), rect(0, -1040, 1920, 1040)),
+            (rect(0, 0, 1920, 1080), rect(0, 40, 1920, 1040)),
+        ];
+        assert_eq!(title_stop(20, 30, 500, &two), 40);
+        assert_eq!(title_stop(-5, 30, 500, &two), -30);
+        assert_eq!(title_stop(-600, 30, 500, &two), -600);
+        assert_eq!(title_stop(-1070, 30, 500, &two), -1040);
+        // Écran à côté, sans barre: rien ne retient en face de lui
+        let side = [
+            (rect(0, 0, 1920, 1080), rect(0, 40, 1920, 1040)),
+            (rect(1920, 0, 1920, 1080), rect(1920, 0, 1920, 1080)),
+        ];
+        assert_eq!(title_stop(12, 30, 2500, &side), 12);
+        assert_eq!(title_stop(12, 30, 500, &side), 40);
+        // Aucun écran en face: inchangé
+        assert_eq!(title_stop(12, 30, 5000, &side), 12);
     }
 
     #[test]
