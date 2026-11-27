@@ -500,6 +500,12 @@ priorité 3, § 15).
   S'éloigner d'un bord ou revenir vers lui n'est jamais retenu : une très
   grande valeur de `screenEdgeStrength` garde les vues dans l'écran sans les
   y bloquer ; 0 désactive la résistance.
+- Indépendamment de la résistance, la barre de titre d'une vue déplacée (à
+  la souris, au clavier ou par `MoveRelative`) reste attrapable : elle ne
+  passe ni sous un panneau (waybar est devant les fenêtres), en haut comme
+  en bas, ni au-dessus ou en dessous de tout écran. Avec un écran au-dessus
+  ou en dessous, elle saute par-dessus le panneau pour y passer. `MoveTo`
+  et les règles de fenêtre placent où on le leur demande (conky).
 - Amener le pointeur à moins de `range` px d'un bord pendant un
   déplacement : aperçu translucide (coins arrondis), puis moitié d'écran ;
   bord haut et `topMaximize=yes` : maximisation. À moins de `cornerRange` px
