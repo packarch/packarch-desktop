@@ -162,11 +162,15 @@ pub fn snap_edge(
     }
 }
 
-/// Résistance des bords pendant un déplacement (§ 8.6): un bord du cadre
-/// qui passe de moins de `strength` pixels un bord d'écran ou d'une autre
-/// vue s'y arrête
+/// Résistance des bords pendant un déplacement (§ 8.6), à sens unique comme
+/// sous Openbox: un bord du cadre qui franchit un bord d'écran vers
+/// l'extérieur, ou entre dans une autre vue en face, y est retenu tant qu'il
+/// ne le dépasse pas de plus de `strength` pixels. `cur` est la place du
+/// cadre avant ce mouvement: s'éloigner d'un bord ou revenir vers lui n'est
+/// jamais retenu, quelle que soit la force
 pub fn resist(
     frame: Rectangle<i32, Logical>,
+    cur: Point<i32, Logical>,
     zone: Rectangle<i32, Logical>,
     screen: i32,
     others: &[Rectangle<i32, Logical>],
@@ -174,18 +178,27 @@ pub fn resist(
 ) -> Point<i32, Logical> {
     let mut loc = frame.loc;
     let (w, h) = (frame.size.w, frame.size.h);
+    // Bord gauche ou haut du cadre: il était du bon côté de `edge` (`c`) et
+    // veut le passer (`v`) de `strength` pixels au plus
+    let low = |c: i32, v: i32, edge: i32, strength: i32| {
+        c >= edge && v < edge && v >= edge.saturating_sub(strength)
+    };
+    // Bord droit ou bas du cadre
+    let high = |c: i32, v: i32, edge: i32, strength: i32| {
+        c <= edge && v > edge && v <= edge.saturating_add(strength)
+    };
     // Bords de l'écran (zone utile)
-    let snap = |v: i32, target: i32, strength: i32| (v - target).abs() < strength;
     if screen > 0 {
-        if snap(loc.x, zone.loc.x, screen) {
+        let (right, bottom) = (zone.loc.x + zone.size.w, zone.loc.y + zone.size.h);
+        if low(cur.x, loc.x, zone.loc.x, screen) {
             loc.x = zone.loc.x;
-        } else if snap(loc.x + w, zone.loc.x + zone.size.w, screen) {
-            loc.x = zone.loc.x + zone.size.w - w;
+        } else if high(cur.x + w, loc.x + w, right, screen) {
+            loc.x = right - w;
         }
-        if snap(loc.y, zone.loc.y, screen) {
+        if low(cur.y, loc.y, zone.loc.y, screen) {
             loc.y = zone.loc.y;
-        } else if snap(loc.y + h, zone.loc.y + zone.size.h, screen) {
-            loc.y = zone.loc.y + zone.size.h - h;
+        } else if high(cur.y + h, loc.y + h, bottom, screen) {
+            loc.y = bottom - h;
         }
     }
     // Bords des autres vues, s'ils se font face
@@ -194,16 +207,16 @@ pub fn resist(
             let vert = loc.y < o.loc.y + o.size.h && loc.y + h > o.loc.y;
             let horiz = loc.x < o.loc.x + o.size.w && loc.x + w > o.loc.x;
             if vert {
-                if snap(loc.x, o.loc.x + o.size.w, window) {
+                if low(cur.x, loc.x, o.loc.x + o.size.w, window) {
                     loc.x = o.loc.x + o.size.w;
-                } else if snap(loc.x + w, o.loc.x, window) {
+                } else if high(cur.x + w, loc.x + w, o.loc.x, window) {
                     loc.x = o.loc.x - w;
                 }
             }
             if horiz {
-                if snap(loc.y, o.loc.y + o.size.h, window) {
+                if low(cur.y, loc.y, o.loc.y + o.size.h, window) {
                     loc.y = o.loc.y + o.size.h;
-                } else if snap(loc.y + h, o.loc.y, window) {
+                } else if high(cur.y + h, loc.y + h, o.loc.y, window) {
                     loc.y = o.loc.y - h;
                 }
             }
@@ -1810,21 +1823,58 @@ mod tests {
     #[test]
     fn resistance() {
         let zone = rect(0, 0, 1000, 800);
-        // 12 px du bord gauche: collé au bord
+        let at = |x, y| Point::<i32, Logical>::from((x, y));
+        // Près du bord gauche mais à l'intérieur: libre, pas d'aimant
         assert_eq!(
-            resist(rect(12, 100, 300, 200), zone, 20, &[], 0),
-            Point::from((0, 100))
+            resist(rect(12, 100, 300, 200), at(30, 100), zone, 20, &[], 0),
+            at(12, 100)
         );
-        // Au-delà de la force: libre
+        // Franchit le bord gauche de moins que la force: retenu au bord
         assert_eq!(
-            resist(rect(40, 100, 300, 200), zone, 20, &[], 0),
-            Point::from((40, 100))
+            resist(rect(-12, 100, 300, 200), at(5, 100), zone, 20, &[], 0),
+            at(0, 100)
         );
-        // Bord d'une autre vue en face
+        // Au-delà de la force: passe
+        assert_eq!(
+            resist(rect(-25, 100, 300, 200), at(0, 100), zone, 20, &[], 0),
+            at(-25, 100)
+        );
+        // Déjà dehors: revient librement
+        assert_eq!(
+            resist(rect(-12, 100, 300, 200), at(-25, 100), zone, 20, &[], 0),
+            at(-12, 100)
+        );
+        // Bords droit et bas
+        assert_eq!(
+            resist(rect(710, 610, 300, 200), at(700, 600), zone, 20, &[], 0),
+            at(700, 600)
+        );
+        // Force énorme (rc.xml repris d'Openbox): la vue reste dans l'écran
+        // et se déplace librement à l'intérieur
+        assert_eq!(
+            resist(rect(-500, -90, 300, 200), at(0, 0), zone, 10000, &[], 0),
+            at(0, 0)
+        );
+        assert_eq!(
+            resist(rect(350, 240, 300, 200), at(0, 0), zone, 10000, &[], 0),
+            at(350, 240)
+        );
+        // Bord d'une autre vue en face: retenu en y entrant
         let other = rect(500, 100, 200, 200);
         assert_eq!(
-            resist(rect(190, 150, 300, 100), zone, 20, &[other], 20),
-            Point::from((200, 150))
+            resist(rect(210, 150, 300, 100), at(195, 150), zone, 20, &[other], 20),
+            at(200, 150)
+        );
+        // Collée à l'autre vue: s'en éloigne librement, même avec une force
+        // énorme
+        assert_eq!(
+            resist(rect(100, 150, 300, 100), at(200, 150), zone, 20, &[other], 10000),
+            at(100, 150)
+        );
+        // Pas en face: libre
+        assert_eq!(
+            resist(rect(210, 400, 300, 100), at(195, 400), zone, 20, &[other], 20),
+            at(210, 400)
         );
     }
 

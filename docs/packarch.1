@@ -198,7 +198,14 @@ Attributs
 .RB content= "icon|desktop_entry_name|title|identifier|workspace " et " width " en %.
 .TP
 .B resistance
-.BR screenEdgeStrength ", " windowEdgeStrength .
+.BR screenEdgeStrength ", " windowEdgeStrength :
+pendant un déplacement, nombre de pixels dont le pointeur doit pousser
+une fenêtre contre un bord de l'écran, ou contre une autre fenêtre,
+avant qu'elle le franchisse (20 par défaut, 0 pour ne rien retenir).
+Comme sous Openbox, seul le franchissement est retenu : une très grande
+valeur de
+.B screenEdgeStrength
+garde les fenêtres dans l'écran.
 .TP
 .B resize
 .BR popupShow " (Never, Always, Nonpixel), " drawContents .

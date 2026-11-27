@@ -493,9 +493,13 @@ priorité 3, § 15).
 
 ### 8.6 Collage et résistance
 
-- Pendant un déplacement, les bords de la vue « collent » aux bords de
-  l'écran et des autres vues sur `screenEdgeStrength` et `windowEdgeStrength`
-  pixels.
+- Pendant un déplacement, un bord de la vue qui franchit un bord de l'écran
+  vers l'extérieur, ou qui entre dans une autre vue en face, y est retenu
+  tant qu'il ne le dépasse pas de plus de `screenEdgeStrength` ou
+  `windowEdgeStrength` pixels (résistance à sens unique, comme sous Openbox).
+  S'éloigner d'un bord ou revenir vers lui n'est jamais retenu : une très
+  grande valeur de `screenEdgeStrength` garde les vues dans l'écran sans les
+  y bloquer ; 0 désactive la résistance.
 - Amener le pointeur à moins de `range` px d'un bord pendant un
   déplacement : aperçu translucide (coins arrondis), puis moitié d'écran ;
   bord haut et `topMaximize=yes` : maximisation. À moins de `cornerRange` px
