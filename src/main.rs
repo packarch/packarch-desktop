@@ -16,6 +16,7 @@ mod config;
 mod cursor;
 mod deco;
 mod env;
+mod gel;
 mod handlers;
 mod icons;
 mod input;

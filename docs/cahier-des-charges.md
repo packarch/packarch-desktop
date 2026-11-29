@@ -134,6 +134,7 @@ Version minimale de Rust : la stable du moment, fixée dans
 src/
   main.rs            ligne de commande, journal, choix du backend
   state.rs           état global (Smithay + bureau)
+  gel.rs             clients gelés : ping xdg, mouvements du pointeur retenus (§ 10.6)
   backend/           udev (DRM/KMS + libseat), winit (fenêtre imbriquée), headless (tests)
   config/            rc.xml, menu.xml, environment, autostart, rechargement
   theme/             themerc, themerc-override, boutons (xbm/png/svg), polices
@@ -697,6 +698,17 @@ partant de l'état affiché.
 - Pas plus d'un rendu par rafraîchissement d'écran ; aucune image perdue
   pendant un déplacement de fenêtre ou une animation à 60 Hz sur un GPU
   intégré.
+- Un client lent n'est pas déconnecté : un client dont le fil principal est
+  bloqué (Thunar qui lit un partage NFS pendant une copie) ne lit plus ses
+  messages, et quand le tampon de sortie du compositeur est plein il est
+  déconnecté (une application GTK quitte alors sans rien dire). Ce tampon
+  va jusqu'à 1 Mio par client (4 Kio par défaut). Le client sous le
+  pointeur reçoit un ping xdg chaque seconde : sans réponse au bout d'une
+  seconde, il est gelé et ses mouvements du pointeur sont retenus (seule
+  la dernière position compte, envoyée à sa réponse) ; boutons, molette,
+  entrée et sortie des surfaces lui parviennent toujours. Le journal note
+  les clients gelés, leur retour, et chaque déconnexion avec son processus
+  (`client parti: thunar (pid N)`, ou l'erreur de protocole).
 
 ---
 

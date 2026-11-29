@@ -223,18 +223,64 @@ pub struct State {
     pub cursors: Option<crate::cursor::Cursors>,
     /// Horloge monotone (presentation-time)
     pub monotonic: smithay::utils::Clock<smithay::utils::Monotonic>,
+    /// Clients qui ne répondent plus au ping (voir gel.rs)
+    pub gel: crate::gel::Gel,
 }
+
+/// Taille maximale du tampon de sortie de chaque client (4 Kio par défaut
+/// dans wayland-backend, comme libwayland) : un client qui ne lit plus ses
+/// messages est déconnecté quand il est plein. 1 Mio, une demi-minute de
+/// mouvements d'une souris à 1000 Hz ; le tampon ne grandit qu'au besoin
+pub const CLIENT_BUFFER_SIZE: usize = 1 << 20;
 
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
     /// Client lancé dans un bac à sable (security-context)
     pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
+    /// Processus du client, « nom (pid N) », pour le journal
+    pub nom: String,
 }
 
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+    /// Une application qui quitte « toute seule » a souvent été déconnectée
+    /// par le compositeur (erreur de protocole, tampon plein) : le journal
+    /// le dit
+    fn disconnected(&self, _client_id: ClientId, reason: DisconnectReason) {
+        match reason {
+            DisconnectReason::ConnectionClosed => info!("client parti: {}", self.nom),
+            DisconnectReason::ProtocolError(e) => {
+                warn!("client {} déconnecté, erreur de protocole: {e}", self.nom)
+            }
+        }
+    }
+}
+
+/// Processus au bout du socket d'un client : « nom (pid N) »
+pub fn nom_client(stream: &std::os::unix::net::UnixStream) -> String {
+    use std::os::fd::AsRawFd;
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: getsockopt écrit au plus `len` octets dans `cred`
+    let r = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut len,
+        )
+    };
+    if r != 0 || cred.pid <= 0 {
+        return String::from("?");
+    }
+    let comm = std::fs::read_to_string(format!("/proc/{}/comm", cred.pid)).unwrap_or_default();
+    format!("{} (pid {})", comm.trim(), cred.pid)
 }
 
 impl State {
@@ -245,6 +291,8 @@ impl State {
         config: Config,
     ) -> State {
         let dh = display.handle();
+        // Avant le premier client : ne vaut que pour les suivants
+        dh.set_default_max_buffer_size(CLIENT_BUFFER_SIZE);
         let compositor_state = CompositorState::new::<State>(&dh);
         let xdg_shell_state = XdgShellState::new::<State>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<State>(&dh);
@@ -277,7 +325,11 @@ impl State {
         let socket_name = listening.socket_name().to_os_string();
         handle
             .insert_source(listening, |stream, _, state| {
-                if let Err(e) = state.dh.insert_client(stream, Arc::new(ClientState::default())) {
+                let data = ClientState {
+                    nom: nom_client(&stream),
+                    ..ClientState::default()
+                };
+                if let Err(e) = state.dh.insert_client(stream, Arc::new(data)) {
                     warn!("nouveau client: {e}");
                 }
             })
@@ -391,6 +443,7 @@ impl State {
             dnd_source: None,
             x11_drag: None,
             monotonic: smithay::utils::Clock::new(),
+            gel: Default::default(),
             osd: None,
             osd_ghost: None,
             apps: crate::apps::Apps::default(),
