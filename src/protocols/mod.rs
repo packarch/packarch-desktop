@@ -354,6 +354,7 @@ impl SecurityContextHandler for State {
         let result = self.handle.insert_source(source, move |stream, _, state| {
             let data = ClientState {
                 security_context: Some(context.clone()),
+                nom: crate::state::nom_client(&stream),
                 ..ClientState::default()
             };
             if let Err(e) = state.dh.insert_client(stream, Arc::new(data)) {

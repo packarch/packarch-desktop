@@ -521,6 +521,48 @@ impl State {
         true
     }
 
+    /// Mouvement du pointeur retenu : la vue `view` appartient à un client
+    /// Wayland gelé (gel.rs) qui a déjà le focus du pointeur sur `surface`.
+    /// L'entrée et la sortie d'une surface passent toujours, ainsi que les
+    /// gestes du compositeur (pointeur saisi : déplacement, glisser-déposer)
+    fn motion_held(&mut self, view: Option<usize>, surface: Option<&WlSurface>) -> bool {
+        let Some(i) = view else {
+            return false;
+        };
+        let Some(client) = self.views[i].window.toplevel().map(|t| t.client()) else {
+            return false;
+        };
+        let views = &self.views;
+        if !self.gel.verifier(client, || views[i].app_id()) {
+            return false;
+        }
+        let pointer = self.seat.get_pointer().unwrap();
+        !pointer.is_grabbed() && pointer.current_focus().as_ref() == surface
+    }
+
+    /// Renvoie la position du pointeur à la surface en dessous (client qui
+    /// répond de nouveau après un gel)
+    pub fn pointer_refresh(&mut self) {
+        let pointer = self.seat.get_pointer().unwrap();
+        if pointer.is_grabbed() {
+            return;
+        }
+        let focus = match self.under(self.pointer) {
+            Under::View(_, s, loc) | Under::Layer(s, loc, _) => Some((s, loc)),
+            _ => None,
+        };
+        pointer.motion(
+            self,
+            focus,
+            &MotionEvent {
+                location: self.pointer,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: self.start.elapsed().as_millis() as u32,
+            },
+        );
+        pointer.frame(self);
+    }
+
     pub fn pointer_motion(&mut self, pos: Point<f64, Logical>, time: u32) {
         self.activity();
         let Some(pos) = self.constrain(pos) else {
@@ -563,21 +605,25 @@ impl State {
                 _ => {}
             }
         }
-        let focus = match self.under(pos) {
-            Under::View(_, s, loc) | Under::Layer(s, loc, _) => Some((s, loc)),
-            _ => None,
+        let (focus, view) = match self.under(pos) {
+            Under::View(i, s, loc) => (Some((s, loc)), Some(i)),
+            Under::Layer(s, loc, _) => (Some((s, loc)), None),
+            _ => (None, None),
         };
         let pointer = self.seat.get_pointer().unwrap();
-        pointer.motion(
-            self,
-            focus,
-            &MotionEvent {
-                location: pos,
-                serial: SERIAL_COUNTER.next_serial(),
-                time,
-            },
-        );
-        pointer.frame(self);
+        // Client gelé : mouvement retenu, renvoyé à sa réponse (gel.rs)
+        if !self.motion_held(view, focus.as_ref().map(|(s, _)| s)) {
+            pointer.motion(
+                self,
+                focus,
+                &MotionEvent {
+                    location: pos,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+            pointer.frame(self);
+        }
         // Glisser-déposer d'un client X11 vers une surface Wayland
         self.update_dnd_proxy();
         // Glissement: liaisons Drag (Move, Resize…)
@@ -832,19 +878,22 @@ impl State {
     /// écrans; le mouvement brut va aussi aux clients (relative-pointer)
     pub fn pointer_relative(&mut self, delta: Point<f64, Logical>, unaccel: Point<f64, Logical>, utime: u64) {
         let pointer = self.seat.get_pointer().unwrap();
-        let focus = match self.under(self.pointer) {
-            Under::View(_, s, loc) | Under::Layer(s, loc, _) => Some((s, loc)),
-            _ => None,
+        let (focus, view) = match self.under(self.pointer) {
+            Under::View(i, s, loc) => (Some((s, loc)), Some(i)),
+            Under::Layer(s, loc, _) => (Some((s, loc)), None),
+            _ => (None, None),
         };
-        pointer.relative_motion(
-            self,
-            focus,
-            &RelativeMotionEvent {
-                delta,
-                delta_unaccel: unaccel,
-                utime,
-            },
-        );
+        if !self.motion_held(view, focus.as_ref().map(|(s, _)| s)) {
+            pointer.relative_motion(
+                self,
+                focus,
+                &RelativeMotionEvent {
+                    delta,
+                    delta_unaccel: unaccel,
+                    utime,
+                },
+            );
+        }
         let mut pos = self.pointer + delta;
         if !self
             .outputs

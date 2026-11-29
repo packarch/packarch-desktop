@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "packarch-desktop"
-version = "1.4.18"
+version = "1.4.19"
 dependencies = [
  "anyhow",
  "calloop 0.14.5",

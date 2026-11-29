@@ -44,7 +44,8 @@ use smithay::wayland::shell::wlr_layer::{
 };
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use smithay::wayland::shell::xdg::{
-    PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+    PopupSurface, PositionerState, ShellClient, ToplevelSurface, XdgShellHandler, XdgShellState,
+    XdgToplevelSurfaceData,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::{
@@ -617,6 +618,14 @@ fn check_grab(
 impl XdgShellHandler for State {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
+    }
+
+    /// Réponse au ping (gel.rs) : un client qui était gelé reçoit la
+    /// position du pointeur retenue pendant son gel
+    fn client_pong(&mut self, client: ShellClient) {
+        if self.gel.pong(&client) {
+            self.pointer_refresh();
+        }
     }
 
     /// Le cadre du compositeur n'est dessiné que si le client le demande

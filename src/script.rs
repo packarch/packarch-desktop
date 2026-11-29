@@ -26,6 +26,8 @@
 //! expect-above un deux   vérifie que « un » est empilée devant « deux »
 //! expect un 10 38 640 724  vérifie le cadre d'une vue (x y largeur hauteur)
 //! move-by 50 -20         déplace le pointeur
+//! wiggle 3000            3000 mouvements de ±1 px, un par ms (souris à
+//!                        1000 Hz : client gelé, gel.rs)
 //! mark un                retient le cadre de la vue « un »
 //! expect-moved un 50 -20 vérifie son déplacement depuis `mark`
 //! expect-grown un 40 0   vérifie son changement de taille depuis `mark`
@@ -104,6 +106,8 @@ pub enum Step {
     ExpectAbove(String, String),
     Expect(String, [i32; 4]),
     MoveBy(f64, f64),
+    /// Mouvements restants de ±1 px, un par ms
+    Wiggle(u32),
     Mark(String),
     ExpectMoved(String, i32, i32),
     ExpectGrown(String, i32, i32),
@@ -192,6 +196,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                     Step::Point(title.trim().to_string(), part.to_string())
                 }
                 "move-by" => Step::MoveBy(num(args.next())?, num(args.next())?),
+                "wiggle" => Step::Wiggle(num(args.next())? as u32),
                 "mark" => Step::Mark(rest.to_string()),
                 "expect-primary" => {
                     let (title, want) = rest.rsplit_once(' ').ok_or("expect-primary TITRE yes|no|ÉCRAN")?;
@@ -450,6 +455,15 @@ pub fn run(handle: &LoopHandle<'static, State>, steps: Vec<Step>, min_tolerance:
                 Step::MoveBy(dx, dy) => {
                     let p = state.pointer + smithay::utils::Point::from((dx, dy));
                     state.pointer_motion(p, state.start.elapsed().as_millis() as u32);
+                }
+                Step::Wiggle(n) => {
+                    let dx = if n % 2 == 0 { 1.0 } else { -1.0 };
+                    let p = state.pointer + smithay::utils::Point::from((dx, 0.0));
+                    state.pointer_motion(p, state.start.elapsed().as_millis() as u32);
+                    if n > 1 {
+                        steps[0] = Step::Wiggle(n - 1);
+                        return TimeoutAction::ToDuration(Duration::from_millis(1));
+                    }
                 }
                 Step::Mark(title) => match state.views.iter().position(|v| v.title() == title) {
                     Some(i) => {

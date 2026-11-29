@@ -1,0 +1,30 @@
+# Client gelé (gel.rs) : un client dont le fil principal est bloqué ne lit
+# plus ses messages (Thunar pendant une copie vers un partage NFS chargé).
+# Le pointeur bouge au-dessus à 1000 Hz pendant 4 s : sans la suspension
+# des mouvements et le tampon de 1 Mio, le compositeur le déconnectait en
+# moins d'une seconde et il quittait sans rien dire.
+#reference
+#! --no-animations
+wait 300
+spawn client-essai --title gele --size 500x340 --color 3a6ea5 --window-menu yes
+wait-views 1 5000
+move 640 400
+wait 300
+# [i] : pkill ne gèle pas le sh qui le lance
+spawn pkill -STOP -f 'client-essa[i] --title gele'
+wait 200
+wiggle 4000
+spawn pkill -CONT -f 'client-essa[i] --title gele'
+wait 500
+# Un client déconnecté garde sa fenêtre jusqu'à sa requête suivante : seul
+# un client encore connecté obtient le menu de fenêtre qu'il demande au clic
+# droit
+press right
+wait 300
+expect-menu client-menu
+release right
+key 1
+wait 200
+expect-views 1
+expect-focus gele
+quit
